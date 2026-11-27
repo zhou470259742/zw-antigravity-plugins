@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- Transparent background with ~10% safe margin baked in -->
+  <rect x="14" y="20" width="100" height="74" rx="12" fill="#D0262B"/>
+  <rect x="24" y="30" width="80" height="54" rx="6" fill="#FFFFFF"/>
+  <!-- Slide bars -->
+  <rect x="33" y="40" width="38" height="7" rx="3.5" fill="#D0262B"/>
+  <rect x="33" y="53" width="28" height="5" rx="2.5" fill="#475569"/>
+  <rect x="33" y="63" width="34" height="5" rx="2.5" fill="#94A3B8"/>
+  <!-- Mini chart / preview accent -->
+  <rect x="76" y="42" width="20" height="28" rx="4" fill="#FEE2E2"/>
+  <path d="M81 64 L85 57 L89 60 L93 50" fill="none" stroke="#D0262B" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Stand -->
+  <path d="M54 94 L46 110 M74 94 L82 110 M40 110 L88 110" fill="none" stroke="#D0262B" stroke-width="6.5" stroke-linecap="round"/>
+</svg>

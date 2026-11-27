@@ -1,0 +1,13 @@
+{
+  "name": "pptx-preview",
+  "displayName": "PPT 预览",
+  "version": "1.1.0",
+  "repository": "https://github.com/zhou470259742/zw-antigravity-plugins",
+  "description": "在 Antigravity 侧边栏及全屏视图高清预览本地 PPTX 演示文稿，支持 216 DPI 超清渲染、4 进程并行增量更新、单页与全部独立刷新、变更页自动定位、滚轮横向浏览缩略图、AI 框选批注及一键导出 PDF。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "预览当前工作区里最新生成的 PPT 文件",
+    "打开 PPT 预览面板查看所有幻灯片和演讲备注",
+    "把当前 PPT 导出为 PDF 并在侧边栏打开"
+  ]
+}

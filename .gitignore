@@ -1,0 +1,24 @@
+# macOS / OS metadata
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Node dependencies (run `npm install` inside each plugin that has package.json)
+node_modules/
+npm-debug.log*
+
+# Plugin runtime state & caches
+.data/
+plugin_data/
+*.log
+*.tmp
+*.bak
+
+# Python / LibreOffice temporary artifacts
+__pycache__/
+*.pyc
+.lo_profiles/
+
+# IDE / local overrides
+.vscode/
+.idea/

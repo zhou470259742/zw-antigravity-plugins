@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "pptx-preview": {
+      "command": "bash",
+      "args": [
+        "${PLUGIN_ROOT}/bin/pptx-preview-server",
+        "--data-dir=${PLUGIN_DATA}"
+      ]
+    }
+  }
+}

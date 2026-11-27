@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Ensure Node.js (nvm / homebrew / system) and LibreOffice/poppler tools are discoverable
+EXTRA_PATH=""
+for nvm_bin in "${HOME}/.nvm/versions/node/"*/bin; do
+  if [ -d "${nvm_bin}" ]; then
+    EXTRA_PATH="${nvm_bin}:${EXTRA_PATH}"
+  fi
+done
+export PATH="${EXTRA_PATH}/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:${PATH:-}"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PLUGIN_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+exec node "${PLUGIN_ROOT}/server/index.mjs" "$@"
