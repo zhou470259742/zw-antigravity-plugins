@@ -85,6 +85,13 @@ async function build() {
           </svg>
           <span class="btn-label">在文件夹中打开</span>
         </button>
+        <button id="btnHistoryToggle" class="btn" type="button" title="显示/隐藏右侧修订历史面板 (H)">
+          <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>
+          </svg>
+          <span class="btn-label">修订历史</span>
+          <span id="btnHistoryBadge" class="btn-count-badge" style="display:none;">0</span>
+        </button>
       </div>
     </div>
 
@@ -109,87 +116,141 @@ async function build() {
       </button>
     </div>
 
-    <div class="main-area">
-      <button id="btnPrev" class="nav-fab nav-prev" type="button" title="上一页 (←)">‹</button>
-      <div id="stageWrap" class="stage-wrap">
-        <div class="center-state">
-          <div class="spinner"></div>
-          <div>正在初始化 PPT 预览器…</div>
+    <div id="workspaceRow" class="workspace-row">
+      <div class="stage-column">
+        <div class="main-area">
+          <button id="btnPrev" class="nav-fab nav-prev" type="button" title="上一页 (←)">‹</button>
+          <div id="stageWrap" class="stage-wrap" tabindex="-1">
+            <div class="center-state">
+              <div class="spinner"></div>
+              <div>正在初始化 PPT 预览器…</div>
+            </div>
+          </div>
+          <button id="btnNext" class="nav-fab nav-next" type="button" title="下一页 (→)">›</button>
         </div>
-      </div>
-      <button id="btnNext" class="nav-fab nav-next" type="button" title="下一页 (→)">›</button>
-    </div>
 
-    <div id="editDrawer" class="edit-drawer">
-      <div class="edit-drawer-head">
-        <div class="edit-drawer-title">
-          <span class="edit-tag">AI 修改单</span>
-          <span id="editPageContext" class="edit-page-ctx">第 1 页</span>
-          <span id="editCountBadge" class="edit-count-badge">已标注 0 处</span>
+        <div id="editDrawer" class="edit-drawer">
+          <div class="edit-drawer-head">
+            <div class="edit-drawer-title">
+              <span class="edit-tag">AI 修改单</span>
+              <span id="editPageContext" class="edit-page-ctx">第 1 页</span>
+              <span id="editCountBadge" class="edit-count-badge">已标注 0 处</span>
+            </div>
+            <div class="toolbar-group">
+              <button id="btnClearAnnots" class="btn btn-xs" type="button">
+                <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+                </svg>
+                <span class="btn-label">清空标记</span>
+              </button>
+              <button id="btnCancelEdit" class="btn btn-xs" type="button">
+                <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+                </svg>
+                <span class="btn-label">取消</span>
+              </button>
+              <button id="btnSendEdit" class="btn primary btn-xs" type="button" title="发送修改要求到对话 (⌘+Enter)">
+                <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
+                </svg>
+                <span class="btn-label">发送给 AI 修改</span>
+              </button>
+            </div>
+          </div>
+          <div id="annotList" class="annot-list"></div>
+          <div class="edit-overall-row">
+            <textarea id="editOverallInput" class="edit-overall-input" rows="2" placeholder="输入对当前页的整体修改说明（可不标注元素直接写，例如：精简文案、放大标题、右侧加示意图…；按 ⌘+Enter / Ctrl+Enter 发送）"></textarea>
+          </div>
         </div>
-        <div class="toolbar-group">
-          <button id="btnClearAnnots" class="btn btn-xs" type="button">
-            <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
-            </svg>
-            <span class="btn-label">清空标记</span>
-          </button>
-          <button id="btnCancelEdit" class="btn btn-xs" type="button">
-            <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-            </svg>
-            <span class="btn-label">取消</span>
-          </button>
-          <button id="btnSendEdit" class="btn primary btn-xs" type="button" title="发送修改要求到对话 (⌘+Enter)">
-            <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
-            </svg>
-            <span class="btn-label">发送给 AI 修改</span>
-          </button>
+
+        <div class="control-strip">
+          <div class="slide-meta-left">
+            <span id="pagePill" class="page-pill">0 / 0</span>
+            <span id="slideTitleLabel" class="slide-title-label"></span>
+          </div>
+          <div class="toolbar-group">
+            <button id="btnZoomOut" class="btn btn-icon" type="button" title="缩小 (- 或 Ctrl/Win+滚轮)">−</button>
+            <span id="zoomLabel" class="zoom-label">适应</span>
+            <button id="btnZoomIn" class="btn btn-icon" type="button" title="放大 (+ 或 Ctrl/Win+滚轮)">+</button>
+            <button id="btnZoomFit" class="btn" type="button" title="适应窗口 (0，切换页面自动适应)">
+              <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>
+              </svg>
+              <span class="btn-label">适应</span>
+            </button>
+            <button id="btnNotesToggle" class="btn" type="button" title="查看演讲备注">
+              <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>
+              </svg>
+              <span class="btn-label">备注</span>
+            </button>
+            <button id="btnStripToggle" class="btn" type="button" title="显示/隐藏缩略图">
+              <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="7" height="7" rx="1"/><rect x="14" y="4" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>
+              </svg>
+              <span class="btn-label">缩略图</span>
+            </button>
+          </div>
         </div>
-      </div>
-      <div id="annotList" class="annot-list"></div>
-      <div class="edit-overall-row">
-        <textarea id="editOverallInput" class="edit-overall-input" rows="2" placeholder="输入对当前页的整体修改说明（可不标注元素直接写，例如：精简文案、放大标题、右侧加示意图…；按 ⌘+Enter / Ctrl+Enter 发送）"></textarea>
-      </div>
-    </div>
 
-    <div class="control-strip">
-      <div class="slide-meta-left">
-        <span id="pagePill" class="page-pill">0 / 0</span>
-        <span id="slideTitleLabel" class="slide-title-label"></span>
-      </div>
-      <div class="toolbar-group">
-        <button id="btnZoomOut" class="btn btn-icon" type="button" title="缩小 (-)">−</button>
-        <span id="zoomLabel" class="zoom-label">适应</span>
-        <button id="btnZoomIn" class="btn btn-icon" type="button" title="放大 (+)">+</button>
-        <button id="btnZoomFit" class="btn" type="button" title="适应窗口 (0)">
-          <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>
-          </svg>
-          <span class="btn-label">适应</span>
-        </button>
-        <button id="btnNotesToggle" class="btn" type="button" title="查看演讲备注">
-          <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>
-          </svg>
-          <span class="btn-label">备注</span>
-        </button>
-        <button id="btnStripToggle" class="btn" type="button" title="显示/隐藏缩略图">
-          <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="3" y="4" width="7" height="7" rx="1"/><rect x="14" y="4" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>
-          </svg>
-          <span class="btn-label">缩略图</span>
-        </button>
-      </div>
-    </div>
+        <div id="notesDrawer" class="notes-drawer">
+          <div class="notes-header">演讲者备注 (Speaker Notes)</div>
+          <div id="notesText" class="notes-text"></div>
+        </div>
 
-    <div id="notesDrawer" class="notes-drawer">
-      <div class="notes-header">演讲者备注 (Speaker Notes)</div>
-      <div id="notesText" class="notes-text"></div>
-    </div>
+        <div id="filmstrip" class="filmstrip"></div>
+      </div>
 
-    <div id="filmstrip" class="filmstrip"></div>
+      <button id="historyCollapsedRail" class="history-collapsed-rail" type="button" title="展开右侧修订历史面板" style="display:none;">
+        <svg class="rail-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="15 18 9 12 15 6"/>
+        </svg>
+        <span class="rail-text">修订历史</span>
+        <span id="historyRailBadge" class="rail-badge">0</span>
+      </button>
+
+      <aside id="historyPanel" class="history-panel mode-docked" aria-label="修订历史" style="display:none;">
+        <div id="historyResizeHandle" class="history-resize-handle" title="向左/右拖动调整面板宽度"></div>
+        <div id="historyHead" class="history-head" title="悬浮模式下可拖动位置，双击还原右侧靠边">
+          <div class="history-title-wrap">
+            <svg class="history-title-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>
+            </svg>
+            <span class="history-title">修订历史</span>
+            <span id="historyCountPill" class="history-count-pill">0 批</span>
+          </div>
+          <div class="history-head-actions">
+            <button id="btnHistoryFloatPin" class="hist-icon-btn" type="button" title="切换为悬浮模式"></button>
+            <button id="btnHistoryCollapse" class="hist-icon-btn" type="button" title="收缩至右侧边栏">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="13 17 18 12 13 7"/><polyline points="6 17 11 12 6 7"/>
+              </svg>
+            </button>
+            <button id="btnHistoryClose" class="hist-icon-btn" type="button" title="隐藏修订面板">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="history-subbar">
+          <input id="historyFilterInput" class="history-filter-input" type="text" placeholder="按页码或关键词筛选改动（如 25、矿山）…" />
+        </div>
+
+        <div id="historyList" class="history-list">
+          <div class="history-empty">打开或更新 PPT 后自动呈现各批次改动页与修订说明</div>
+        </div>
+
+        <div id="historyFoot" class="history-foot">
+          <span id="historyFootStatus" class="history-foot-status">点击改动页可快速跳转</span>
+          <div class="history-foot-nav">
+            <button id="btnHistPrevDiff" class="btn btn-xs" type="button" title="上一处改动页">‹ 上处</button>
+            <button id="btnHistNextDiff" class="btn btn-xs" type="button" title="下一处改动页">下处 ›</button>
+          </div>
+        </div>
+      </aside>
+    </div>
   </div>
 
   <div id="toast" class="toast"></div>

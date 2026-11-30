@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { createRenderer, listSortedImages } from './renderer.mjs';
+import { createHistoryStore } from './history.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -68,6 +69,20 @@ async function recordOpenedFile(filePath) {
   await writeState({ lastFile: abs, recentFiles, recentDirs });
 }
 
+async function recordPreviewCommand(filePath, slide = null) {
+  const abs = path.resolve(filePath);
+  const st = await readState();
+  const seq = Number(st.previewSeq || 0) + 1;
+  const previewCommand = {
+    seq,
+    path: abs,
+    slide: typeof slide === 'number' && slide >= 1 ? slide : null,
+    ts: Date.now(),
+  };
+  await writeState({ previewSeq: seq, previewCommand });
+  return previewCommand;
+}
+
 // ---------------------------------------------------------------------------
 // PPTX Rendering + Incremental Caching Engine
 // ---------------------------------------------------------------------------
@@ -83,6 +98,21 @@ const { renderDeck } = createRenderer({
   dataDir: DATA_DIR,
   runSofficeSerialized,
 });
+
+const historyStore = createHistoryStore({ dataDir: DATA_DIR });
+
+async function readLatestCachedMeta(absPath) {
+  try {
+    const idxRaw = await fs.readFile(path.join(DATA_DIR, 'latest_by_path.json'), 'utf8');
+    const idx = JSON.parse(idxRaw);
+    const entry = idx?.[absPath];
+    if (!entry?.cacheDir) return null;
+    const readyRaw = await fs.readFile(path.join(entry.cacheDir, 'ready.json'), 'utf8');
+    return JSON.parse(readyRaw);
+  } catch {
+    return null;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // PPTX Discovery
@@ -245,10 +275,20 @@ mcp.registerTool(
   {
     title: 'PPT 预览',
     description:
-      '打开本地 PPTX 幻灯片高清预览面板。可传入具体的 .pptx 文件路径或目录路径；不传参数时自动扫描工作区和近期目录中的 PPT 文件。',
+      '打开本地 PPTX 幻灯片高清预览面板。可传入具体的 .pptx 文件路径或目录路径，并可附带本轮修订说明以展示在右侧修订历史中。',
     inputSchema: {
       path: z.string().optional().describe('可选：.pptx 文件绝对路径或所在目录路径'),
       slide: z.number().int().min(1).optional().describe('可选：打开后默认跳转到的页码（从 1 开始）'),
+      revisionSummary: z.string().optional().describe('可选：本轮修改的整体修订说明（显示在右侧「修订历史」面板）'),
+      revisionChanges: z
+        .array(
+          z.object({
+            page: z.number().int().min(1),
+            note: z.string(),
+          })
+        )
+        .optional()
+        .describe('可选：逐页修订说明列表（[{ page, note }]）'),
     },
     _meta: {
       ui: { resourceUri: APP_URI },
@@ -263,9 +303,12 @@ mcp.registerTool(
   async (args = {}) => {
     const inputPath = typeof args?.path === 'string' && args.path.trim() ? args.path.trim() : null;
     const requestedSlide = typeof args?.slide === 'number' && args.slide >= 1 ? args.slide : null;
+    const revisionSummary = typeof args?.revisionSummary === 'string' ? args.revisionSummary.trim() : '';
+    const revisionChanges = Array.isArray(args?.revisionChanges) ? args.revisionChanges : [];
 
     let selectedFile = null;
     let extraDir = null;
+    let selectedStat = null;
 
     if (inputPath) {
       const resolved = path.resolve(inputPath.replace(/^file:\/\//, ''));
@@ -273,6 +316,7 @@ mcp.registerTool(
         const st = await fs.stat(resolved);
         if (st.isFile() && /\.(pptx|ppt)$/i.test(resolved)) {
           selectedFile = resolved;
+          selectedStat = st;
           extraDir = path.dirname(resolved);
           await recordOpenedFile(resolved);
         } else if (st.isDirectory()) {
@@ -290,6 +334,34 @@ mcp.registerTool(
       } else if (files.length > 0) {
         selectedFile = files[0].path;
       }
+      if (selectedFile) {
+        try {
+          selectedStat = await fs.stat(selectedFile);
+        } catch {
+          selectedStat = null;
+        }
+      }
+    }
+
+    if (selectedFile && (revisionSummary || revisionChanges.length > 0)) {
+      try {
+        await historyStore.attachRevisionHint(
+          selectedFile,
+          { summary: revisionSummary, changes: revisionChanges },
+          selectedStat
+        );
+      } catch {
+        // non-fatal
+      }
+    }
+
+    let previewCmd = null;
+    if (selectedFile) {
+      try {
+        previewCmd = await recordPreviewCommand(selectedFile, requestedSlide);
+      } catch {
+        // non-fatal
+      }
     }
 
     const summary = selectedFile
@@ -301,6 +373,9 @@ mcp.registerTool(
       structuredContent: {
         selectedFile,
         requestedSlide,
+        previewSeq: previewCmd?.seq || 0,
+        previewCommand: previewCmd,
+        revisionHintApplied: Boolean(revisionSummary || revisionChanges.length > 0),
         files,
         roots,
       },
@@ -322,9 +397,15 @@ mcp.registerTool(
   async (args = {}) => {
     const dir = typeof args?.dir === 'string' && args.dir.trim() ? args.dir.trim() : null;
     const { files, roots, lastFile } = await discoverPptxFiles(mcp, dir);
+    const state = await readState();
     return {
       content: [{ type: 'text', text: `Found ${files.length} files` }],
-      structuredContent: { files, roots, lastFile },
+      structuredContent: {
+        files,
+        roots,
+        lastFile,
+        previewCommand: state.previewCommand || null,
+      },
     };
   }
 );
@@ -349,6 +430,13 @@ mcp.registerTool(
       targetSlide: typeof targetSlide === 'number' ? targetSlide : null,
     });
     await recordOpenedFile(absPath);
+    let revisionCount = 0;
+    try {
+      const hDoc = await historyStore.recordSnapshot(absPath, deck);
+      revisionCount = hDoc?.revisions?.length || 0;
+    } catch {
+      // non-fatal
+    }
     return {
       content: [{ type: 'text', text: `Loaded ${deck.name} (${deck.totalSlides} slides)` }],
       structuredContent: {
@@ -365,6 +453,7 @@ mcp.registerTool(
         workersUsed: deck.workersUsed ?? 1,
         cached: deck.cached,
         renderMs: deck.renderMs,
+        revisionCount,
       },
     };
   }
@@ -516,6 +605,71 @@ mcp.registerTool(
         dirPath,
         targetPath,
       },
+    };
+  }
+);
+
+// 9. App-only Tool: Get persisted revision history for a PPTX
+mcp.registerTool(
+  'pptx_get_history',
+  {
+    title: 'Get Revision History',
+    description: 'Fetch revision history and per-slide change explanations for a PPTX file.',
+    inputSchema: {
+      path: z.string(),
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async ({ path: rawPath }) => {
+    const absPath = path.resolve(rawPath.trim().replace(/^file:\/\//, ''));
+    const latestMeta = await readLatestCachedMeta(absPath);
+    const hist = await historyStore.getHistory(absPath, latestMeta);
+    return {
+      content: [{ type: 'text', text: `Loaded ${hist.totalRevisions} revisions` }],
+      structuredContent: hist,
+    };
+  }
+);
+
+// 10. Model Tool: Record/attach AI-summarized revision notes for a PPTX batch
+mcp.registerTool(
+  'pptx_record_revision',
+  {
+    title: 'Record Revision Summary',
+    description: '由 AI 为指定 PPTX 文件的当前或最近修订批次补充整体修改总结与逐页修订说明，展示在右侧「修订历史」面板中。',
+    inputSchema: {
+      path: z.string(),
+      revisionSummary: z.string().describe('本轮修改的整体修订说明'),
+      revisionChanges: z
+        .array(
+          z.object({
+            page: z.number().int().min(1),
+            note: z.string(),
+          })
+        )
+        .optional()
+        .describe('可选：按页码列出的逐页改动要点'),
+    },
+    _meta: { ui: { visibility: ['model'] } },
+  },
+  async ({ path: rawPath, revisionSummary, revisionChanges = [] }) => {
+    const absPath = path.resolve(rawPath.trim().replace(/^file:\/\//, ''));
+    let diskStat = null;
+    try {
+      diskStat = await fs.stat(absPath);
+    } catch {
+      diskStat = null;
+    }
+    const latestMeta = await readLatestCachedMeta(absPath);
+    await historyStore.attachRevisionHint(
+      absPath,
+      { summary: revisionSummary, changes: revisionChanges },
+      diskStat
+    );
+    const hist = await historyStore.getHistory(absPath, latestMeta);
+    return {
+      content: [{ type: 'text', text: `Recorded AI revision summary (total ${hist.totalRevisions} batches)` }],
+      structuredContent: hist,
     };
   }
 );

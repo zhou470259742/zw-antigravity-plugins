@@ -4,6 +4,7 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 import { z } from 'zod';
+import { createHistoryPanelController } from './history_panel';
 
 interface PptxFileItem {
   path: string;
@@ -62,11 +63,23 @@ interface SlideAnnotation {
 
 const app = new App({ name: 'PPT 预览', version: '1.1.0' }, {});
 
+const ZOOM_BASE_W = 960;
+const ZOOM_MIN = 0.35;
+const ZOOM_MAX = 3.0;
+
 // State
 let files: PptxFileItem[] = [];
 let activeDeck: DeckInfo | null = null;
 let currentSlide = 1;
 let zoomMode: 'fit' | number = 'fit';
+let panX = 0;
+let panY = 0;
+let spacePressed = false;
+let isPanning = false;
+let panStartX = 0;
+let panStartY = 0;
+let panOriginX = 0;
+let panOriginY = 0;
 let showNotes = false;
 let showFilmstrip = true;
 let canSendMessage = false;
@@ -83,6 +96,8 @@ const thumbCache = new Map<string, string>();
 const inFlightSlideFetches = new Map<string, Promise<string>>();
 let changedSlideSet = new Set<number>();
 let activeLoadToken = 0;
+let flashNextSlide = false;
+let historyPanel: ReturnType<typeof createHistoryPanelController> | null = null;
 
 // Host enforces at most 4 concurrent app.callServerTool() calls per MCP App view.
 // Keep our own priority queue capped at 3 to prevent "Too many concurrent tool calls".
@@ -281,6 +296,7 @@ function renderEmptyState() {
   notesText.textContent = '暂无演讲备注';
   setEditMode(false);
   updateNavButtons();
+  void historyPanel?.refreshFromBackend(undefined);
 }
 
 function updateNavButtons() {
@@ -292,24 +308,96 @@ function updateNavButtons() {
   btnExportPdf.disabled = !activeDeck;
   btnRevealFolder.disabled = !activeDeck;
   btnAskAi.disabled = !activeDeck;
+  const btnHist = document.getElementById('btnHistoryToggle') as HTMLButtonElement | null;
+  if (btnHist) btnHist.disabled = !activeDeck;
   zoomLabel.textContent = zoomMode === 'fit' ? '适应' : `${Math.round(zoomMode * 100)}%`;
+}
+
+function isEditableTarget(el: EventTarget | Element | null): boolean {
+  if (!el || !(el instanceof Element)) return false;
+  const tag = el.tagName.toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return (el as HTMLElement).isContentEditable === true;
+}
+
+function getEffectiveZoomRatio(): number {
+  if (zoomMode !== 'fit') return zoomMode;
+  const img = stageWrap.querySelector('.slide-frame img') as HTMLImageElement | null;
+  const w = img?.getBoundingClientRect().width || 0;
+  if (w > 40) {
+    return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, w / ZOOM_BASE_W));
+  }
+  return 1.0;
+}
+
+function applyPanTransformOnly() {
+  const frame = stageWrap.querySelector('.slide-frame') as HTMLDivElement | null;
+  if (!frame) return;
+  frame.style.transform =
+    panX === 0 && panY === 0 ? '' : `translate3d(${Math.round(panX)}px, ${Math.round(panY)}px, 0)`;
+}
+
+function resetViewportToFit(apply = true) {
+  zoomMode = 'fit';
+  panX = 0;
+  panY = 0;
+  isPanning = false;
+  stageWrap.classList.remove('panning');
+  if (apply) applyZoomToFrame();
+}
+
+function endSpacePanMode() {
+  spacePressed = false;
+  isPanning = false;
+  stageWrap.classList.remove('pan-ready', 'panning');
 }
 
 function applyZoomToFrame() {
   const frame = stageWrap.querySelector('.slide-frame') as HTMLDivElement | null;
   const img = frame?.querySelector('img') as HTMLImageElement | null;
-  if (!frame || !img) return;
+  if (!frame || !img) {
+    updateNavButtons();
+    return;
+  }
   if (zoomMode === 'fit') {
     frame.classList.add('fit');
     img.style.width = '';
     img.style.height = '';
   } else {
     frame.classList.remove('fit');
-    const baseW = 960;
-    img.style.width = `${Math.round(baseW * zoomMode)}px`;
+    img.style.width = `${Math.round(ZOOM_BASE_W * zoomMode)}px`;
     img.style.height = 'auto';
   }
+  frame.style.transform =
+    panX === 0 && panY === 0 ? '' : `translate3d(${Math.round(panX)}px, ${Math.round(panY)}px, 0)`;
   updateNavButtons();
+}
+
+function zoomAtPoint(nextZoom: number, clientX?: number, clientY?: number) {
+  const clamped = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(nextZoom * 1000) / 1000));
+  const frame = stageWrap.querySelector('.slide-frame') as HTMLDivElement | null;
+  if (!frame || clientX === undefined || clientY === undefined) {
+    zoomMode = clamped;
+    applyZoomToFrame();
+    return;
+  }
+  const before = frame.getBoundingClientRect();
+  const oldW = before.width;
+  const cx = before.left + before.width / 2;
+  const cy = before.top + before.height / 2;
+  const offsetX = clientX - cx;
+  const offsetY = clientY - cy;
+
+  zoomMode = clamped;
+  applyZoomToFrame();
+
+  const after = frame.getBoundingClientRect();
+  if (oldW > 0 && after.width > 0) {
+    const scaleRatio = after.width / oldW;
+    panX += offsetX * (1 - scaleRatio);
+    panY += offsetY * (1 - scaleRatio);
+    applyPanTransformOnly();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -525,7 +613,7 @@ function attachOverlayInteractions(overlay: HTMLDivElement) {
   }
 
   overlay.addEventListener('mousemove', (e) => {
-    if (!editMode) {
+    if (!editMode || spacePressed || isPanning) {
       hoverBox.style.display = 'none';
       return;
     }
@@ -565,7 +653,7 @@ function attachOverlayInteractions(overlay: HTMLDivElement) {
   });
 
   overlay.addEventListener('mousedown', (e) => {
-    if (!editMode || e.button !== 0) return;
+    if (!editMode || spacePressed || isPanning || e.button !== 0) return;
     e.preventDefault();
     const { nx, ny } = toNorm(e);
     dragging = true;
@@ -810,6 +898,14 @@ function highlightActiveThumb() {
   });
 }
 
+function updateFilmstripChangedMarks(pages: number[]) {
+  changedSlideSet = new Set(pages);
+  filmstrip.querySelectorAll('.thumb-item').forEach((el) => {
+    const s = Number((el as HTMLElement).dataset.slide);
+    el.classList.toggle('changed', changedSlideSet.has(s));
+  });
+}
+
 async function fetchThumbnailsInBatches(deck: DeckInfo, token: number) {
   const batchSize = 10;
   for (let start = 1; start <= deck.totalSlides; start += batchSize) {
@@ -890,11 +986,17 @@ async function fetchSlideImage(
 
 let isDeckLoading = false;
 let isCheckingWatch = false;
+let seenPreviewSeq = 0;
+let previewCmdInitialized = false;
 
 async function goToSlide(slideNum: number, silent = false) {
   if (!activeDeck) return;
   const deck = activeDeck;
+  const prevSlide = currentSlide;
   const target = Math.min(Math.max(1, slideNum), deck.totalSlides);
+  if (target !== prevSlide && (zoomMode !== 'fit' || panX !== 0 || panY !== 0)) {
+    resetViewportToFit(false);
+  }
   currentSlide = target;
   focusedAnnotId = null;
   const token = activeLoadToken;
@@ -905,6 +1007,7 @@ async function goToSlide(slideNum: number, silent = false) {
   notesText.textContent = meta.notes ? meta.notes : '（当前页无演讲备注）';
   updateNavButtons();
   highlightActiveThumb();
+  historyPanel?.onSlideChanged();
   if (editMode) syncEditDrawer();
 
   const cachedUrl = slideImageCache.get(slideImgKey(deck, target));
@@ -935,6 +1038,15 @@ async function goToSlide(slideNum: number, silent = false) {
       renderOverlayAnnotations();
     }
     applyZoomToFrame();
+    if (flashNextSlide) {
+      flashNextSlide = false;
+      const frame = stageWrap.querySelector('.slide-frame') as HTMLElement | null;
+      if (frame) {
+        frame.classList.remove('stage-flash');
+        void frame.offsetWidth;
+        frame.classList.add('stage-flash');
+      }
+    }
 
     if (target < deck.totalSlides && !slideImageCache.has(slideImgKey(deck, target + 1))) {
       void fetchSlideImage(
@@ -1094,6 +1206,9 @@ async function loadDeck(
       chosenTarget = 1;
     }
     const safeSlide = Math.min(Math.max(1, chosenTarget), sc.totalSlides);
+    if (prevPath !== sc.path) {
+      resetViewportToFit(false);
+    }
 
     activeDeck = sc;
     if (!files.some((f) => f.path === sc.path)) {
@@ -1137,6 +1252,7 @@ async function loadDeck(
 
     await goToSlide(safeSlide, silent);
     void fetchThumbnailsInBatches(sc, token);
+    void historyPanel?.refreshFromBackend(sc);
   } catch (err) {
     if (token !== activeLoadToken) return;
     if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -1148,6 +1264,13 @@ async function loadDeck(
       isDeckLoading = false;
     }
   }
+}
+
+interface PreviewCommand {
+  seq?: number;
+  path?: string;
+  slide?: number | null;
+  ts?: number;
 }
 
 async function checkActiveFileChanged() {
@@ -1164,9 +1287,49 @@ async function checkActiveFileChanged() {
       },
       { priority: 1 }
     );
-    const sc = res.structuredContent as { files?: PptxFileItem[] } | undefined;
+    const sc = res.structuredContent as
+      | { files?: PptxFileItem[]; lastFile?: string | null; previewCommand?: PreviewCommand | null }
+      | undefined;
+    if (!activeDeck || activeDeck.path !== deck.path) return;
+
+    if (Array.isArray(sc?.files) && sc.files.length > 0) {
+      const prevSig = files.map((f) => f.path).join('\n');
+      const nextSig = sc.files.map((f) => f.path).join('\n');
+      if (prevSig !== nextSig) {
+        files = sc.files;
+        renderFileOptions(activeDeck.path);
+      }
+    }
+
+    const cmd = sc?.previewCommand;
+    if (!previewCmdInitialized) {
+      seenPreviewSeq = Math.max(seenPreviewSeq, Number(cmd?.seq || 0));
+      previewCmdInitialized = true;
+    } else if (cmd && typeof cmd.seq === 'number' && cmd.seq > seenPreviewSeq && cmd.path) {
+      seenPreviewSeq = cmd.seq;
+      if (cmd.path !== deck.path) {
+        showToast(`已切换预览文件：${cmd.path.split('/').pop() || cmd.path}`);
+        await loadDeck(cmd.path, typeof cmd.slide === 'number' ? cmd.slide : null, false, true);
+        return;
+      }
+      if (typeof cmd.slide === 'number' && cmd.slide >= 1 && cmd.slide !== currentSlide) {
+        await loadDeck(deck.path, cmd.slide, false, true);
+        return;
+      }
+    }
+
     const latest = sc?.files?.find((f) => f.path === deck.path);
-    if (!latest || !activeDeck || activeDeck.path !== deck.path) return;
+    if (!latest) {
+      const fallbackInDir =
+        sc?.lastFile && sc.files?.some((f) => f.path === sc.lastFile && f.dir === deck.dir)
+          ? sc.lastFile
+          : null;
+      if (fallbackInDir && fallbackInDir !== deck.path) {
+        showToast(`原文件已更名或移除，已自动切换至：${fallbackInDir.split('/').pop()}`);
+        await loadDeck(fallbackInDir, 1, false, true);
+      }
+      return;
+    }
     if (
       Math.floor(latest.mtimeMs) !== Math.floor(activeDeck.mtimeMs) ||
       latest.size !== activeDeck.size
@@ -1379,21 +1542,79 @@ btnPrev.addEventListener('click', () => void goToSlide(currentSlide - 1));
 btnNext.addEventListener('click', () => void goToSlide(currentSlide + 1));
 
 btnZoomOut.addEventListener('click', () => {
-  const cur = zoomMode === 'fit' ? 1.0 : zoomMode;
-  zoomMode = Math.max(0.5, Math.round((cur - 0.15) * 100) / 100);
-  applyZoomToFrame();
+  const cur = getEffectiveZoomRatio();
+  zoomAtPoint(Math.max(ZOOM_MIN, Math.round((cur - 0.15) * 100) / 100));
 });
 
 btnZoomIn.addEventListener('click', () => {
-  const cur = zoomMode === 'fit' ? 1.0 : zoomMode;
-  zoomMode = Math.min(2.2, Math.round((cur + 0.15) * 100) / 100);
-  applyZoomToFrame();
+  const cur = getEffectiveZoomRatio();
+  zoomAtPoint(Math.min(ZOOM_MAX, Math.round((cur + 0.15) * 100) / 100));
 });
 
 btnZoomFit.addEventListener('click', () => {
-  zoomMode = 'fit';
-  applyZoomToFrame();
+  resetViewportToFit(true);
 });
+
+// Focus stage on click & handle Space+Drag panning (capture phase so Space+drag works even over annotation pins)
+stageWrap.addEventListener(
+  'mousedown',
+  (e) => {
+    if (!isEditableTarget(e.target)) {
+      stageWrap.focus({ preventScroll: true });
+    }
+    if (!activeDeck) return;
+    if (spacePressed && e.button === 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      isPanning = true;
+      panStartX = e.clientX;
+      panStartY = e.clientY;
+      panOriginX = panX;
+      panOriginY = panY;
+      stageWrap.classList.add('panning');
+    }
+  },
+  true
+);
+
+window.addEventListener('mousemove', (e) => {
+  if (!isPanning) return;
+  panX = panOriginX + (e.clientX - panStartX);
+  panY = panOriginY + (e.clientY - panStartY);
+  applyPanTransformOnly();
+});
+
+window.addEventListener('mouseup', () => {
+  if (!isPanning) return;
+  isPanning = false;
+  stageWrap.classList.remove('panning');
+});
+
+// Hold Ctrl / Win(Cmd) + Mouse Wheel over preview stage to zoom smoothly at cursor
+stageWrap.addEventListener(
+  'wheel',
+  (e) => {
+    if (!activeDeck || !(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    stageWrap.focus({ preventScroll: true });
+    const raw =
+      e.deltaMode === 1
+        ? e.deltaY * 32
+        : e.deltaMode === 2
+          ? e.deltaY * 320
+          : e.deltaY;
+    if (raw === 0) return;
+    const clampedDelta = Math.max(-120, Math.min(120, raw));
+    const cur = getEffectiveZoomRatio();
+    const factor = Math.exp(-clampedDelta * 0.0018);
+    let next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, cur * factor));
+    if (Math.abs(next - cur) < 0.005) {
+      next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, cur + (clampedDelta < 0 ? 0.02 : -0.02)));
+    }
+    zoomAtPoint(next, e.clientX, e.clientY);
+  },
+  { passive: false }
+);
 
 btnNotesToggle.addEventListener('click', () => {
   showNotes = !showNotes;
@@ -1422,15 +1643,27 @@ filmstrip.addEventListener(
   { passive: false }
 );
 
-// Keyboard shortcuts (paused while typing inside any input/textarea)
+// Keyboard shortcuts (paused only while typing inside editable fields)
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && editMode) {
     setEditMode(false);
     return;
   }
-  const tag = (document.activeElement?.tagName || '').toUpperCase();
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
+  if (isEditableTarget(document.activeElement) || isEditableTarget(e.target)) return;
   if (!activeDeck) return;
+
+  if (e.code === 'Space' || e.key === ' ') {
+    e.preventDefault();
+    if (!spacePressed) {
+      spacePressed = true;
+      stageWrap.classList.add('pan-ready');
+      if (document.activeElement instanceof HTMLButtonElement) {
+        document.activeElement.blur();
+      }
+    }
+    return;
+  }
+
   if (e.key === 'ArrowRight' || e.key === 'PageDown') {
     e.preventDefault();
     void goToSlide(currentSlide + 1);
@@ -1444,12 +1677,27 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     void goToSlide(activeDeck.totalSlides);
   } else if (e.key === '=' || e.key === '+') {
+    e.preventDefault();
     btnZoomIn.click();
   } else if (e.key === '-') {
+    e.preventDefault();
     btnZoomOut.click();
   } else if (e.key === '0') {
+    e.preventDefault();
     btnZoomFit.click();
+  } else if (e.key === 'h' || e.key === 'H') {
+    historyPanel?.toggleVisibility();
   }
+});
+
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'Space' || e.key === ' ') {
+    endSpacePanMode();
+  }
+});
+
+window.addEventListener('blur', () => {
+  endSpacePanMode();
 });
 
 // ---------------------------------------------------------------------------
@@ -1464,9 +1712,14 @@ app.ontoolresult = (result) => {
     | {
         selectedFile?: string | null;
         requestedSlide?: number | null;
+        previewSeq?: number;
+        previewCommand?: PreviewCommand | null;
         files?: PptxFileItem[];
       }
     | undefined;
+  const incomingSeq = Number(sc?.previewSeq || sc?.previewCommand?.seq || 0);
+  if (incomingSeq > seenPreviewSeq) seenPreviewSeq = incomingSeq;
+  previewCmdInitialized = true;
   files = sc?.files || [];
   const chosen = sc?.selectedFile || files[0]?.path || null;
   const slide = typeof sc?.requestedSlide === 'number' && sc.requestedSlide >= 1 ? sc.requestedSlide : null;
@@ -1486,6 +1739,29 @@ app.onhostcontextchanged = (ctx) => {
 
 async function init() {
   btnStripToggle.classList.add('active');
+  historyPanel = createHistoryPanelController({
+    callTool: (name, args) => callServerToolQueued({ name, arguments: args }, { priority: 9 }),
+    onJumpToSlide: async (slideNum) => {
+      flashNextSlide = true;
+      await goToSlide(slideNum);
+    },
+    onHighlightPages: (pages) => updateFilmstripChangedMarks(pages),
+    onShowToast: (msg) => showToast(msg),
+    getCurrentSlide: () => currentSlide,
+    getActiveDeckMeta: () =>
+      activeDeck
+        ? {
+            path: activeDeck.path,
+            totalSlides: activeDeck.totalSlides,
+            mtimeMs: activeDeck.mtimeMs,
+            size: activeDeck.size,
+            changedSlides: activeDeck.changedSlides,
+            slides: activeDeck.slides,
+          }
+        : null,
+  });
+  window.addEventListener('resize', () => historyPanel?.applyLayoutState());
+
   await app.connect();
 
   const ctx = app.getHostContext();
